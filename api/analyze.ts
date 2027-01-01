@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { z } from 'zod'
-import { completeMissingTopics, filterItemsWithExactQuotes, markTentativeItemsUnclear, moveFeatureDetailsFromPages, requireAudienceGoalEvidence } from '../src/rules'
-import type { BriefItem, BriefTopic } from '../src/types'
+import { completeMissingTopics, filterItemsWithExactQuotes, markTentativeItemsUnclear, moveFeatureDetailsFromPages, requireAudienceGoalEvidence } from '../src/rules.js'
+import type { BriefItem, BriefTopic } from '../src/types.js'
 
 const topics: BriefTopic[] = [
   'audience_goal', 'pages', 'features', 'content', 'deadline', 'done', 'budget', 'revisions',
