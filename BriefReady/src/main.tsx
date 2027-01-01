@@ -2,14 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowDownToLine, ArrowRight, Check, ChevronDown, CircleHelp, Clipboard, FileText, LoaderCircle, LockKeyhole, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
 import { samples } from './samples'
+import { buildBrief, fieldLabels } from './brief'
 import { flagVagueWords, isExactQuote, readiness, resultsAreStale } from './rules'
 import type { BriefItem, BriefTopic } from './types'
 import './style.css'
 
-const fieldLabels: Record<BriefTopic, string> = {
-  audience_goal: 'Audience & goal', pages: 'Pages', features: 'Features', content: 'Content & assets',
-  deadline: 'Deadline', done: 'Definition of done', budget: 'Budget', revisions: 'Revisions',
-}
 
 const draftStorageKey = 'briefready-draft-v1'
 type SavedDraft = {
@@ -35,33 +32,6 @@ function readSavedDraft(): Partial<SavedDraft> | null {
   } catch {
     return null
   }
-}
-
-function buildBrief(sourceText: string, items: BriefItem[]): string {
-  const active = items.filter(item => item.status !== 'rejected')
-  const confirmed = active.filter(item => item.label === 'confirmed')
-  const unclear = active.filter(item => item.label === 'unclear')
-  const missing = active.filter(item => item.label === 'missing')
-  const deliverables = confirmed.filter(item => item.topic === 'pages' || item.topic === 'features')
-  const bullets = (entries: BriefItem[], render: (item: BriefItem) => string) => entries.length ? entries.map(item => `- ${render(item)}`).join('\n') : '- None identified'
-  return [
-    '# Project brief',
-    '',
-    '## Original request',
-    sourceText,
-    '',
-    '## Confirmed requirements',
-    bullets(confirmed, item => `${fieldLabels[item.topic]}: ${item.text}`),
-    '',
-    '## Unclear points',
-    bullets(unclear, item => `${fieldLabels[item.topic]}: ${item.text}${item.question ? ` — Question: ${item.question}` : ''}`),
-    '',
-    '## Missing decisions',
-    bullets(missing, item => `${fieldLabels[item.topic]}: ${item.question || item.text}`),
-    '',
-    '## Deliverables checklist',
-    deliverables.length ? deliverables.map(item => `- [ ] ${item.topic === 'pages' ? 'Page' : 'Feature'}: ${item.text}`).join('\n') : '- No confirmed pages or features yet',
-  ].join('\n')
 }
 
 function App() {
@@ -92,6 +62,14 @@ function App() {
     .sort((a, b) => topicOrder.indexOf(a.topic) - topicOrder.indexOf(b.topic)), [items])
   const stale = resultsAreStale(request, analyzedText)
 
+  // Keep the brief in step with the cards until the user types in the brief itself.
+  useEffect(() => {
+    if (analyzedText !== null && !briefEdited) setBriefText(buildBrief(analyzedText, items, editedItemIds))
+  }, [items, editedItemIds, analyzedText, briefEdited])
+  function rebuildBrief() {
+    if (window.confirm('Replace your typed changes with a brief built from the cards?')) setBriefEdited(false)
+  }
+
   useEffect(() => {
     try {
       const draft: SavedDraft = { sampleIndex, request, items, analyzedText, briefText, editedItemIds: [...editedItemIds], briefEdited, hasUserEdits, saved }
@@ -119,7 +97,7 @@ function App() {
       if (!response.ok || !result.items) throw new Error(result.error || 'Analysis failed. Please try again.')
       setItems(result.items)
       setAnalyzedText(sourceText)
-      setBriefText(buildBrief(sourceText, result.items))
+      setBriefText(buildBrief(sourceText, result.items, new Set()))
       setBriefEdited(false)
       setShowAnalyzedText(false)
       setHasUserEdits(false)
@@ -160,15 +138,14 @@ function App() {
     setError('')
   }
   function exportBrief() {
-    const content = ['PROJECT BRIEF', '', ...items.filter(item => item.status !== 'rejected').flatMap(item => [`${fieldLabels[item.topic]} · ${item.label.toUpperCase()} · ${item.status.toUpperCase()}`, item.text, item.quote && analyzedText?.includes(item.quote) ? `Source: “${item.quote}”` : '', item.question ? `Question: ${item.question}` : '', ''])].join('\n')
-    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([content], { type: 'text/plain' })); link.download = 'briefready-project-brief.txt'; link.click(); URL.revokeObjectURL(link.href)
+    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([briefText], { type: 'text/plain' })); link.download = 'briefready-project-brief.txt'; link.click(); URL.revokeObjectURL(link.href)
   }
 
   return <div className="app-shell">
     <header className="topbar">
       <a className="brand" href="#top" aria-label="BriefReady home"><span className="brand-mark"><FileText size={18} strokeWidth={2.2} /></span><span>brief<span className="brand-heavy">ready</span></span></a>
       <div className="top-note"><span className="privacy-dot" />Request text is sent to Gemini when analyzed</div>
-      <button className="export-button" onClick={exportBrief}><ArrowDownToLine size={16} /> Export brief</button>
+      <button className="export-button" onClick={exportBrief} disabled={!briefText.trim()}><ArrowDownToLine size={16} /> Export brief</button>
     </header>
 
     <main id="top">
@@ -206,7 +183,7 @@ function App() {
             <div className="summary-pills"><span className="mini-count green"><i />{counts.confirmed} clear</span><span className="mini-count amber"><i />{counts.unclear} check</span><span className="mini-count gray"><i />{counts.missing} missing</span></div>
           </div>
           {stale && <div className="stale-notice" role="status"><span>The request has changed. These results are for the earlier text.</span><button onClick={() => setShowAnalyzedText(value => !value)}>{showAnalyzedText ? 'Hide text' : 'View that text'}</button>{showAnalyzedText && <pre>{analyzedText}</pre>}</div>}
-          <section className="brief-editor" aria-labelledby="brief-editor-title"><div className="brief-editor-heading"><div><h3 id="brief-editor-title">Editable project brief</h3>{briefEdited && <span className="edited-label">Edited by you</span>}</div><div><button className="copy-questions" onClick={copyBrief} disabled={!briefText.trim()}><Clipboard size={14} />Copy brief</button><button className="clear-all" onClick={clearAll} disabled={!request && items.length === 0 && !briefText}><Trash2 size={14} />Clear all</button></div></div><textarea aria-label="Editable project brief" value={briefText} onChange={event => { setBriefText(event.target.value); setBriefEdited(true); setHasUserEdits(true); setSaved(false) }} placeholder="Analyze a request to generate an editable project brief…" rows={11} /></section>
+          <section className="brief-editor" aria-labelledby="brief-editor-title"><div className="brief-editor-heading"><div><h3 id="brief-editor-title">Editable project brief</h3>{briefEdited && <><span className="edited-label">Edited by you. Card changes are not added.</span> <button className="copy-questions" onClick={rebuildBrief}>Rebuild from cards</button></>}</div><div><button className="copy-questions" onClick={copyBrief} disabled={!briefText.trim()}><Clipboard size={14} />Copy brief</button><button className="clear-all" onClick={clearAll} disabled={!request && items.length === 0 && !briefText}><Trash2 size={14} />Clear all</button></div></div><textarea aria-label="Editable project brief" value={briefText} onChange={event => { setBriefText(event.target.value); setBriefEdited(true); setHasUserEdits(true); setSaved(false) }} placeholder="Analyze a request to generate an editable project brief…" rows={11} /></section>
           <div className="brief-list">{items.length ? groups.map(group => <section className={`item-group group-${group.key}`} key={group.key} aria-labelledby={`group-${group.key}`}><h3 id={`group-${group.key}`}><span className="group-marker" />{group.label}<span className="group-count">{group.items.length}</span></h3>{group.items.length ? group.items.map(item => <BriefCard key={item.id} item={item} sourceText={analyzedText} editedByUser={editedItemIds.has(item.id)} onChange={patch => updateItem(item.id, patch)} onAccept={() => updateItem(item.id, { status: 'accepted' })} onReject={() => updateItem(item.id, { status: 'rejected' })} />) : <p className="group-empty">No {group.label.toLowerCase()} items.</p>}</section>) : <div className="empty-review"><span><Sparkles size={17} /></span><strong>Your brief will take shape here</strong><p>Choose a sample or paste a request, then analyse it to get started.</p></div>}</div>
           {items.length > 0 && <button className="add-button" onClick={() => { const id = `custom-${Date.now()}`; setItems(current => [...current, { id, topic: 'features', label: 'missing', text: 'To be confirmed', quote: null, question: 'What else should be included?', status: 'proposed' }]); setHasUserEdits(true) }}><Plus size={15} /> Add a brief point</button>}
           {questions.length > 0 && <section className="questions-panel" aria-labelledby="questions-title"><div className="questions-heading"><div><div className="panel-kicker">NEXT STEPS</div><h3 id="questions-title">Questions to ask</h3></div><button className="copy-questions" onClick={copyQuestions}><Clipboard size={14} />{questionsCopied ? 'Copied' : 'Copy questions'}</button></div><ol>{(showAllQuestions ? questions : questions.slice(0, 5)).map(item => <li key={`${item.id}-question`}><span>{fieldLabels[item.topic]}</span><input aria-label={`Question for ${fieldLabels[item.topic]}`} value={item.question ?? ''} onChange={event => updateItem(item.id, { question: event.target.value })} /></li>)}</ol>{questions.length > 5 && <button className="show-questions" onClick={() => setShowAllQuestions(value => !value)}>{showAllQuestions ? 'Show top 5' : `Show all ${questions.length} questions`}</button>}</section>}
